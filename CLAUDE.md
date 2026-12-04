@@ -1,6 +1,8 @@
-# LocalNote
+# Kopfsache
 
-Schlanke, 100% lokale RemNote-Alternative für die Schule. Notizen als Outliner, Karteikarten werden automatisch aus dem Text erkannt, gelernt wird mit FSRS. Kein Login, keine Cloud, alle Daten in einer SQLite-Datei (`localnote.db`).
+Desktop-App (Windows-.exe) für Allgemeinwissen: Quizfragen aus Wikidata/Wikipedia (+ optional englische Open Trivia DB), Wikipedia-Artikel zum Lesen und echte Wissens-Podcasts per RSS. Helles, ruhiges Design. Kein Login; der Fortschritt liegt lokal in einer SQLite-Datei (`kopfsache.db`), Inhalte kommen online und werden zwischengespeichert.
+
+Das Repo hieß früher LocalNote (Notizen + Karteikarten + FSRS). Diese App wurde komplett ersetzt; der alte Stand liegt in der Git-Historie. Technik und .exe-Pipeline sind geblieben.
 
 ## Startbefehle
 
@@ -8,7 +10,7 @@ Schlanke, 100% lokale RemNote-Alternative für die Schule. Notizen als Outliner,
 npm install          # einmalig, installiert Server + Client (npm workspaces)
 npm run dev          # startet API (Port 3001) + Vite (Port 5173) parallel, App: http://localhost:5173
 npm start            # Produktion: baut den Client und startet nur den Server, App: http://localhost:3001
-npm test             # Backend-Tests (Vitest + Supertest, In-Memory-DB)
+npm test             # Server-Tests (Vitest + Supertest, In-Memory-DB, Fake-Upstream)
 npm run typecheck    # TypeScript-Check für Server und Client
 npm run build        # Client-Build nach client/dist
 npm run desktop      # Desktop-App (Electron) starten
@@ -20,275 +22,249 @@ Umgebungsvariablen (alle optional):
 | Variable | Default | Zweck |
 | --- | --- | --- |
 | `PORT` | `3001` | Port des API-Servers |
-| `LOCALNOTE_DB` | `./localnote.db` (Repo-Root) | Pfad zur SQLite-Datei |
-| `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama-Server für den Feynman-Check |
-| `OLLAMA_MODEL` | `qwen2.5:7b` | Modell für den Feynman-Check |
-
-Reihenfolge für Ollama-Einstellungen: Wert aus der Tabelle `settings` (in der App unter Einstellungen) > Umgebungsvariable > Default.
+| `KOPFSACHE_DB` | `./kopfsache.db` (Repo-Root), in der App `%APPDATA%\Kopfsache\kopfsache.db` | Pfad zur SQLite-Datei |
 
 ## Architektur
 
 ```
-Browser (React + Vite + Tailwind)
-   │  fetch /api/*   (Vite-Proxy im Dev, gleicher Origin in Prod)
+Browser / Electron-Fenster (React + Vite + Tailwind)
+   │  fetch /api/*   (Vite-Proxy im Dev, gleicher Origin in Prod/Desktop)
    ▼
-Express-Server (TypeScript, tsx)
+Express-Server (TypeScript, tsx)  ──►  Wikipedia, Wikidata, Open Trivia DB, iTunes-Suche, RSS-Feeds
    │  better-sqlite3 (synchron, eine Verbindung, WAL)
    ▼
-localnote.db
+kopfsache.db  (Fortschritt + http_cache)
 ```
 
 - **Monorepo mit npm workspaces**: `server/` und `client/`. Root-`package.json` hat nur Orchestrierung (`concurrently`).
-- **Speichern**: Der Editor schickt nach 400 ms ohne Tippen die komplette Blockliste der Seite an `PUT /api/pages/:id/blocks`. Der Server ersetzt die Blöcke in einer Transaktion und synchronisiert danach die Karten der Seite.
-- **Karten-Sync**: `server/src/parser.ts` erkennt Karten pro Block. Jede Karte hat einen stabilen Schlüssel `(block_id, slot)`. Ändert sich nur der Text, bleibt der FSRS-Zustand erhalten. Verschwindet ein Slot, wird die Karte gelöscht.
-- **Ein Parser für beide Seiten**: `shared/parser.ts` wird vom Server (Karten-Sync) und vom Client (Badge beim Tippen) importiert. Nie duplizieren.
 - **Nur localhost**: Der Server bindet an `127.0.0.1`, weil es keine Authentifizierung gibt.
-- **Block-IDs** erzeugt der Client (`crypto.randomUUID()`), damit Speichern idempotent ist und Karten ihren Block behalten.
-- **Outliner flach gespeichert**: Blöcke sind eine geordnete Liste mit `indent` (0..n) statt eines echten Baums. Das macht Tab/Shift+Tab, Umsortieren und Speichern trivial; die Hierarchie ergibt sich aus Reihenfolge + Einrückung.
-- **FSRS**: `server/src/srs.ts` kapselt `ts-fsrs` (Fuzz an). Der Client rechnet nichts selbst, er bekommt fällige Karten inkl. Intervall-Vorschau pro Bewertung und schickt nur die Bewertung 1 bis 4 zurück. Die Antwort enthält die aktualisierte Karte; ist sie in unter 20 Minuten wieder fällig (Lernschritte), hängt der Client sie hinten an die aktuelle Session an.
-- **Suche**: `LIKE` über eine eigene SQL-Funktion `ulower()` (registriert in `db.ts`), weil SQLites `LOWER()` keine Umlaute faltet.
+- **Alle Online-Zugriffe laufen über den Server**, nie direkt aus dem Client (Ausnahme: Bilder von `upload.wikimedia.org`/Podcast-Covern und das Audio-Streaming im `<audio>`-Element).
+- **Quellen austauschbar**: `server/src/sources.ts` (`Sources` mit Basis-URLs). `createApp(db, sources)` nimmt Overrides, die Tests zeigen alles auf einen Fake-Server.
+- **Fetch** (`fetch.ts`): `fetchText`/`fetchJson` mit Timeout (Default 20 s, Wikidata 60 s), Größenlimit (15 MB), generischem User-Agent (keine persönlichen Daten) und freundlichen Fehlern: `503 offline`, `504 timeout`, `502 upstream_error` jeweils mit `code`.
+- **Cache** (`cache.ts`): `cached(db, key, ttl, load)` speichert Antworten in `http_cache`. Ist der Eintrag abgelaufen und der Abruf scheitert, kommt die alte Kopie (offline-tauglich). Gleiche gleichzeitige Abrufe werden zusammengelegt. TTLs: Artikel 7 Tage, Featured 3 h, Themen 7 Tage, Wikidata-Datensätze 14 Tage, „Was geschah“ 30 Tage, Trivia-Pool 12 h, Podcast-Suche 1 Tag.
+- **Warm-up**: `startServer()` lädt nach 3 s im Hintergrund die Wikidata-Datensätze vor (`quiz/warmup.ts`), damit das erste Quiz schnell ist. Abschaltbar mit `warmUp: false`.
+- **Aktivität** (`activity.ts`): Tabelle `activity` pro Tag und Art (quiz/read/listen). Ein Tag zählt für die Serie, wenn eine Frage beantwortet, ein Artikel gelesen oder mindestens 60 s gehört wurde.
+
+### Quiz
+
+- Kategorien (`quiz/types.ts`): `laender`, `geschichte`, `literatur`, `kunst`, `wissenschaft` (Chemie), `begriffe`, `trivia` (Englisch, `lang: 'en'`).
+- Generatoren:
+  - `quiz/wikidata.ts`: SPARQL gegen Wikidata. Länder (Hauptstadt, Kontinent, Einwohnervergleich mit ≥ 1,3× Abstand), Werke (Literatur P50, Gemälde P170, Musik P86), chemische Elemente. Mehrdeutiges fliegt raus (mehrere Hauptstädte/Kontinente, mehrere Urheber, Urheber-Name im Werktitel, „anonym“).
+  - `quiz/history.ts`: Wikipedia-Feed „Was geschah am …“ (heute + 2 Zufallstage), Jahr ≥ 1000, Antwortoptionen sortiert.
+  - `quiz/terms.ts`: „Begriffe raten“. `maskTerm()` schwärzt den Titel (ganzer Begriff zuerst, dann Wortteile + Flexionen) im Wikipedia-Anfang der kuratierten Themenartikel. Der Regressionstest prüft das über alle kuratierten Titel.
+  - `quiz/trivia.ts`: Open Trivia DB, Pool wächst bis 1500 Fragen.
+- `buildQuiz()` mischt round-robin über die Kategorien („Bunt gemischt“, Trivia nur mit Einstellung `english_trivia = '1'`), schließt Fragen aus, die in den letzten 7 Tagen richtig beantwortet wurden, und füllt notfalls ohne Ausschluss auf.
+- Antworten speichert `quiz_answers` inkl. kompletter Frage als JSON. **Fehler** = Fragen, deren letzte Antwort falsch war; `getMistakes()` mischt die Optionen neu (außer Geschichte, die bleibt sortiert).
+- Der Server prüft beim Speichern die Frage (`parseQuestion`), vertraut dem Client aber bei `correct` nicht: richtig ist `chosen === question.answer`.
+
+### Lesen
+
+- `wiki.ts`: Artikel über die Action-API (TextExtracts als Klartext mit `== Abschnitt ==`), zerlegt in Einleitung + Abschnitte; Literatur, Weblinks, Einzelnachweise usw. werden ausgelassen, Formel-Reste entfernt. Featured-Feed (Artikel des Tages, Meistgelesen, Heute vor … Jahren, Bild des Tages), Suche, Zufallsartikel.
+- `topics.ts`: sechs Themenwelten mit kuratierten Titeln (deutsche Wikipedia).
+- `library.ts`: geöffnete/gemerkte/gelesene Artikel. „Gelesen“ zählt einmal pro Artikel als Aktivität.
+
+### Podcasts
+
+- `podcasts.ts`: Suche über die iTunes Search API (`country=DE`, nur Treffer mit `feedUrl`), Empfehlungsliste deutscher Wissens-Podcasts (per Namensabgleich aufgelöst), RSS-Parsing mit `fast-xml-parser` (Audio-Enclosure, max. 300 Folgen, neueste zuerst).
+- Feeds werden upserted; Position und „gehört“ bleiben beim Aktualisieren erhalten. Die Podcast-Seite lädt den Feed neu, wenn er älter als 30 Min ist (`?refresh=1` erzwingt es); `/podcasts/home` aktualisiert Abos, die älter als 2 h sind.
+- Der Client meldet alle 10 s die Position (`PUT /episodes/:id/progress`) plus die tatsächlich gehörten Sekunden (`listened`, max. 300 pro Meldung) für die Statistik.
+
+### Client
+
+- Kein Router: `App.tsx` hält einen View-Stack (`nav.go/back`), Hauptbereiche setzen ihn zurück. Zurück mit `Alt+←` oder Maus-Zurück.
+- `lib/player.tsx`: globaler Player (ein `<audio>`), Tempo in `localStorage`, Media Session (Tasten am Keyboard/Headset). Leertaste = Pause/Weiter, außer in Textfeldern und im Quiz (`[data-quiz-active]`).
+- `lib/useAsync.ts`: kleiner Lade-Hook (`data/error/loading/reload/setData`).
+- `components/ui.tsx`: gemeinsame Bausteine (Karten, Buttons, Skeletons, `ErrorNote` mit Offline-Hinweis, `Thumb` mit Fallback, Toasts).
 
 ## Desktop-App (Windows-.exe)
 
 - `desktop/` ist **kein** npm-Workspace, sondern ein eigenständiges Paket mit eigener `package-lock.json` (Electron, electron-builder, esbuild, better-sqlite3).
 - `desktop/src/main.ts` startet über `startServer()` aus `server/src/server.ts` denselben Express-Server auf `127.0.0.1` mit freiem Port und lädt ihn in ein `BrowserWindow`. Kein IPC, kein Preload: die UI spricht wie im Browser per `fetch('/api')`.
-- `desktop/build.mjs` bündelt Main-Prozess + Server mit esbuild nach `desktop/dist/main.cjs` (extern: `electron`, `better-sqlite3`) und kopiert `client/dist` nach `desktop/dist/client`.
-- DB-Pfad in der App: `app.getPath('userData')/localnote.db` (Windows: `%APPDATA%\LocalNote`), überschreibbar mit `LOCALNOTE_DB`.
+- `desktop/build.mjs` bündelt Main-Prozess + Server mit esbuild nach `desktop/dist/main.cjs` (extern: `electron`, `better-sqlite3`) und kopiert `client/dist` nach `desktop/dist/client`. Server-Code darf deshalb kein `import.meta` nutzen (nur `server/src/index.ts`, das nicht mitgebündelt wird).
+- DB-Pfad in der App: `app.getPath('userData')/kopfsache.db` (Windows: `%APPDATA%\Kopfsache`), überschreibbar mit `KOPFSACHE_DB`. Eigene `appId` (`app.kopfsache.desktop`), installiert sich also neben einer alten LocalNote-App, ohne deren Daten anzufassen.
 - better-sqlite3 (ab v13) bringt N-API-Prebuilds für alle Plattformen mit. Deshalb `npmRebuild: false` in der electron-builder-Config, und die Prebuilds werden aus dem asar entpackt (`asarUnpack`).
-- Single-Instance-Lock: ein zweiter Start fokussiert das vorhandene Fenster. Externe Links öffnen im System-Browser.
-- Mikrofon im Feynman-Panel ist in Electron ausgeblendet (die Web-Speech-API hat dort keinen Dienst dahinter).
-- Release: `.github/workflows/desktop.yml` baut auf `windows-latest` bei jedem PR (Artefakt); bei Push auf `main` legt er das Release `v<version aus desktop/package.json>` an, falls es noch nicht existiert (auch bei Tags `v*` und per Hand; GitHub Release mit `LocalNote-Setup-x.y.z.exe` und `LocalNote-x.y.z-portable.exe`). Die .exe ist nicht code-signiert, SmartScreen warnt beim ersten Start.
-
-## Karteikarten-Syntax
-
-| Eingabe | Ergebnis | Slots |
-| --- | --- | --- |
-| `Frage >> Antwort` | normale Karte | `basic` |
-| `Begriff << Definition` | Karte in beide Richtungen | `fwd`, `rev` |
-| `Das Herz pumpt {{Blut}} durch den Körper.` | Lückentext, eine Karte pro Lücke | `c0`, `c1`, ... |
-
-Reihenfolge der Erkennung: `>>` vor `<<` vor `{{...}}`. Beide Seiten müssen nicht leer sein, sonst entsteht keine Karte. Bei Cloze steht auf der Vorderseite der Satz mit `[…]` an der gefragten Stelle, die Rückseite ist der gesuchte Begriff.
+- Single-Instance-Lock: ein zweiter Start fokussiert das vorhandene Fenster. Externe Links (Wikipedia-Original, Quellen) öffnen im System-Browser.
+- Icon: `desktop/build/icon.png` (512 px), gleiche Bildmarke wie Favicon und Sidebar-Logo (dunkles abgerundetes Quadrat, oranger Punkt).
+- Release: `.github/workflows/desktop.yml` baut auf `windows-latest` bei jedem PR (Artefakt `Kopfsache-Windows`, inkl. Smoke-Test, ob die gepackte App ihre DB anlegt); bei Push auf `main` legt er das Release `v<version aus desktop/package.json>` an, falls es noch nicht existiert (auch bei Tags `v*` und per Hand). Dateien: `Kopfsache-Setup-x.y.z.exe` und `Kopfsache-x.y.z-portable.exe`. Die .exe ist nicht code-signiert, SmartScreen warnt beim ersten Start.
 
 ## Ordnerstruktur
 
 ```
-localnote/
+localnote/                      # Repo-Name ist historisch
 ├── CLAUDE.md
 ├── README.md
-├── package.json              # workspaces + dev/start/test-Skripte
-├── shared/
-│   └── parser.ts             # Karten-Erkennung, von Server UND Client importiert (eine Quelle)
+├── package.json                # workspaces + dev/start/test-Skripte
 ├── server/
-│   ├── package.json
-│   ├── tsconfig.json
 │   ├── src/
-│   │   ├── index.ts          # CLI-Einstieg (npm run dev / npm start)
-│   │   ├── server.ts         # startServer(): DB öffnen, App starten, optional client/dist ausliefern
-│   │   ├── app.ts            # createApp(db): Express-App mit allen Routen (testbar)
-│   │   ├── db.ts             # openDb(), Schema + Migrationen
-│   │   ├── parser.ts         # re-exportiert shared/parser.ts
-│   │   ├── http.ts           # HttpError, Validierungshelfer, Error-Middleware
-│   │   ├── srs.ts            # FSRS-Wrapper (ts-fsrs)
-│   │   ├── cards.ts          # syncPageCards(): Blöcke -> Karten
-│   │   ├── exams.ts          # Klausur-Statistik: Scope, Fortschritt, Tagesziel, Cram-Priorität
-│   │   ├── ollama.ts         # Ollama-Client (Status, Chat mit JSON-Schema, freundliche Fehler)
-│   │   ├── feynman.ts        # Prompt bauen, Antwort validieren
+│   │   ├── index.ts            # CLI-Einstieg (npm run dev / npm start)
+│   │   ├── server.ts           # startServer(): DB öffnen, App starten, client/dist ausliefern, Warm-up
+│   │   ├── app.ts              # createApp(db, sources): Express-App mit allen Routen (testbar)
+│   │   ├── db.ts               # openDb(), Schema + Migrationen, Settings-Helfer
+│   │   ├── http.ts             # HttpError, Validierungshelfer, Error-Middleware
+│   │   ├── sources.ts          # Basis-URLs der Online-Quellen
+│   │   ├── fetch.ts            # fetchText/fetchJson mit Timeout, Limit, freundlichen Fehlern
+│   │   ├── cache.ts            # cached(): http_cache mit TTL + Offline-Fallback
+│   │   ├── util.ts             # Datum, Hash, Mischen, HTML -> Text
+│   │   ├── activity.ts         # Aktivität pro Tag, Serie, letzte Tage
+│   │   ├── wiki.ts             # Wikipedia: Featured, Artikel, Suche, Zufall, Zusammenfassungen
+│   │   ├── topics.ts           # Themenwelten mit kuratierten Artikeln
+│   │   ├── library.ts          # Leseliste, Verlauf, gelesen
+│   │   ├── podcasts.ts         # iTunes-Suche, Empfehlungen, RSS, Folgen, Fortschritt
+│   │   ├── quiz/
+│   │   │   ├── types.ts        # Question, Kategorien, makeQuestion/collect
+│   │   │   ├── index.ts        # buildQuiz, Fehler, Antworten, Statistik
+│   │   │   ├── wikidata.ts     # Länder, Werke, Elemente (SPARQL)
+│   │   │   ├── history.ts      # „Was geschah am …“ -> Jahreszahl-Fragen
+│   │   │   ├── terms.ts        # Begriffe raten (maskTerm)
+│   │   │   ├── trivia.ts       # Open Trivia DB (Englisch)
+│   │   │   └── warmup.ts       # Wikidata-Datensätze vorladen
 │   │   └── routes/
-│   │       ├── subjects.ts   # Fächer CRUD
-│   │       ├── pages.ts      # Seiten CRUD + Blöcke speichern
-│   │       ├── study.ts      # fällige Karten, Bewertung
-│   │       ├── search.ts     # Strg+K-Suche
-│   │       ├── exams.ts      # Klausuren CRUD, Übersicht, Cram-Warteschlange
-│   │       ├── feynman.ts    # Feynman-Check
-│   │       └── settings.ts   # Einstellungen (Ollama)
-│   └── test/                 # Vitest
-├── desktop/                  # Electron-Hülle, eigenständiges Paket (kein Workspace)
-│   ├── src/main.ts           # Fenster + eingebetteter Server
-│   ├── build.mjs             # esbuild-Bundle + Client kopieren
-│   └── build/icon.png        # App-Icon
-├── .github/workflows/desktop.yml  # Windows-Build + Release
-└── client/
-    ├── package.json
-    ├── vite.config.ts        # Proxy /api -> :3001, Tailwind-Plugin
-    ├── index.html
-    └── src/
-        ├── main.tsx
-        ├── App.tsx           # Layout: Sidebar | Hauptbereich, globale Shortcuts
-        ├── api.ts            # typisierte fetch-Wrapper
-        ├── types.ts          # geteilte Typen (Subject, Page, Block, Card, ...)
-        ├── lib/outline.ts    # Outliner-Logik: Teilbaum ein-/ausrücken, Einfügen von Listen
-        └── components/
-            ├── Sidebar.tsx       # Fächer- und Seitenbaum
-            ├── Editor.tsx        # Outliner, Debounce-Speichern
-            ├── BlockRow.tsx      # ein Block: Textarea, Badge, Tastatur
-            ├── StudyView.tsx     # "Heute lernen"
-            ├── SearchPalette.tsx # Strg+K
-            ├── Home.tsx          # Startseite / leerer Zustand
-            ├── ExamsView.tsx     # Klausuren: Countdown, Fortschritt, Tagesziel, Cram
-            ├── ExamForm.tsx      # Klausur anlegen/bearbeiten
-            ├── FeynmanPanel.tsx  # "Frei erklären" im Lernmodus (Text + optional Mikrofon)
-            ├── SettingsView.tsx  # Ollama-URL/Modell, Verbindungstest
-            └── InlineInput.tsx   # Anlegen/Umbenennen in der Sidebar
+│   │       ├── read.ts         # /wiki/*, /topics, /library
+│   │       ├── quiz.ts         # /quiz/*
+│   │       ├── podcasts.ts     # /podcasts/*, /episodes/*
+│   │       └── settings.ts     # /settings, /cache, /stats
+│   └── test/
+│       ├── fake-upstream.ts    # ein HTTP-Server, der alle Quellen imitiert (inkl. kaputter Feeds, offline)
+│       ├── helpers.ts          # setup(): In-Memory-DB + App + Supertest
+│       └── *.test.ts
+├── client/
+│   ├── vite.config.ts          # Proxy /api -> :3001, Tailwind-Plugin
+│   ├── index.html
+│   └── src/
+│       ├── main.tsx            # Schriften (Fontsource) + App
+│       ├── index.css           # Tailwind-Theme: Farben, Schriften, Schatten, Animationen
+│       ├── App.tsx             # Layout, View-Stack, Provider (Toast, Player)
+│       ├── api.ts              # typisierte fetch-Wrapper
+│       ├── types.ts            # geteilte Typen + View
+│       ├── lib/                # format, useAsync, style (Farbtöne je Kategorie), player
+│       └── components/
+│           ├── ui.tsx          # Bausteine
+│           ├── Sidebar.tsx     # Navigation + Serie
+│           ├── Home.tsx        # „Heute“
+│           ├── ReadView.tsx, TopicView.tsx, ArticleView.tsx
+│           ├── QuizHub.tsx, QuizRun.tsx
+│           ├── PodcastsView.tsx, PodcastView.tsx, PlayerBar.tsx
+│           ├── StatsView.tsx   # Fortschritt
+│           └── SettingsView.tsx
+├── desktop/                    # Electron-Hülle, eigenständiges Paket (kein Workspace)
+│   ├── src/main.ts
+│   ├── build.mjs
+│   └── build/icon.png
+└── .github/workflows/desktop.yml
 ```
 
-## Datenbank-Schema
+## Datenbank-Schema (Migration v1)
+
+Kopfsache startet mit einer eigenen Datei (`kopfsache.db`), deshalb ist v1 ein frisches Schema und keine Fortsetzung von LocalNote.
 
 ```sql
-CREATE TABLE subjects (
-  id         INTEGER PRIMARY KEY,
-  name       TEXT NOT NULL,
-  position   INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- z. B. english_trivia = '1'
+
+CREATE TABLE http_cache (                  -- Antworten der Online-Quellen, alte Einträge = Offline-Fallback
+  key        TEXT PRIMARY KEY,
+  body       TEXT NOT NULL,
+  fetched_at TEXT NOT NULL
 );
 
-CREATE TABLE pages (
-  id         INTEGER PRIMARY KEY,
-  subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-  title      TEXT NOT NULL,
-  position   INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+CREATE TABLE articles (                    -- geöffnet, gemerkt, gelesen
+  title       TEXT PRIMARY KEY,
+  description TEXT,
+  thumbnail   TEXT,
+  saved       INTEGER NOT NULL DEFAULT 0,
+  read_at     TEXT,
+  opened_at   TEXT NOT NULL
 );
 
-CREATE TABLE blocks (
-  id       TEXT PRIMARY KEY,               -- UUID vom Client
-  page_id  INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-  position INTEGER NOT NULL,
-  indent   INTEGER NOT NULL DEFAULT 0,
-  content  TEXT NOT NULL DEFAULT ''
+CREATE TABLE quiz_answers (
+  id          INTEGER PRIMARY KEY,
+  question_id TEXT NOT NULL,               -- stabile ID aus Kategorie + Inhalt
+  category    TEXT NOT NULL,
+  question    TEXT NOT NULL,               -- komplette Frage als JSON (für "Fehler wiederholen")
+  chosen      INTEGER NOT NULL,
+  correct     INTEGER NOT NULL,
+  answered_at TEXT NOT NULL
 );
 
-CREATE TABLE cards (
+CREATE TABLE podcasts (
+  id            INTEGER PRIMARY KEY,
+  feed_url      TEXT NOT NULL UNIQUE,
+  title         TEXT NOT NULL,
+  author        TEXT,
+  description   TEXT,
+  image         TEXT,
+  link          TEXT,
+  subscribed    INTEGER NOT NULL DEFAULT 0,
+  subscribed_at TEXT,
+  refreshed_at  TEXT
+);
+
+CREATE TABLE episodes (
   id             INTEGER PRIMARY KEY,
-  block_id       TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
-  page_id        INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-  slot           TEXT NOT NULL,            -- basic | fwd | rev | c0, c1, ...
-  kind           TEXT NOT NULL,            -- basic | reverse | cloze
-  front          TEXT NOT NULL,
-  back           TEXT NOT NULL,
-  -- FSRS-Zustand (Felder wie ts-fsrs Card)
-  due            TEXT NOT NULL,            -- ISO-Zeitstempel
-  stability      REAL NOT NULL DEFAULT 0,
-  difficulty     REAL NOT NULL DEFAULT 0,
-  elapsed_days   INTEGER NOT NULL DEFAULT 0,
-  scheduled_days INTEGER NOT NULL DEFAULT 0,
-  learning_steps INTEGER NOT NULL DEFAULT 0,
-  reps           INTEGER NOT NULL DEFAULT 0,
-  lapses         INTEGER NOT NULL DEFAULT 0,
-  state          INTEGER NOT NULL DEFAULT 0, -- 0 New, 1 Learning, 2 Review, 3 Relearning
-  last_review    TEXT,
-  created_at     TEXT NOT NULL DEFAULT (datetime('now')),
-  UNIQUE (block_id, slot)
+  podcast_id     INTEGER NOT NULL REFERENCES podcasts(id) ON DELETE CASCADE,
+  guid           TEXT NOT NULL,
+  title          TEXT NOT NULL,
+  description    TEXT,
+  audio_url      TEXT NOT NULL,
+  image          TEXT,
+  published_at   TEXT,
+  duration       INTEGER,                  -- Sekunden laut Feed
+  position       REAL NOT NULL DEFAULT 0,
+  played         INTEGER NOT NULL DEFAULT 0,
+  last_played_at TEXT,
+  UNIQUE (podcast_id, guid)
 );
 
-CREATE TABLE review_logs (
-  id          INTEGER PRIMARY KEY,
-  card_id     INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-  rating      INTEGER NOT NULL,            -- 1 Nochmal, 2 Schwer, 3 Gut, 4 Einfach
-  state       INTEGER NOT NULL,            -- Zustand VOR der Bewertung
-  due         TEXT NOT NULL,               -- neues Fälligkeitsdatum
-  stability   REAL NOT NULL,
-  difficulty  REAL NOT NULL,
-  scheduled_days INTEGER NOT NULL,
-  reviewed_at TEXT NOT NULL
+CREATE TABLE activity (                    -- ein Eintrag pro lokalem Tag und Art
+  day    TEXT NOT NULL,                    -- 'YYYY-MM-DD'
+  kind   TEXT NOT NULL,                    -- quiz | read | listen
+  amount REAL NOT NULL DEFAULT 0,          -- Antworten | Artikel | Sekunden
+  PRIMARY KEY (day, kind)
 );
 ```
 
-### Migration 2: Klausuren, Cram, Feynman
-
-```sql
-CREATE TABLE exams (
-  id          INTEGER PRIMARY KEY,
-  subject_id  INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-  title       TEXT NOT NULL,
-  exam_date   TEXT NOT NULL,               -- 'YYYY-MM-DD', lokales Datum
-  cram_forced INTEGER NOT NULL DEFAULT 0,  -- Cram manuell freigeschaltet
-  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE exam_pages (                  -- leer = ganzes Fach
-  exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-  page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-  PRIMARY KEY (exam_id, page_id)
-);
-
-ALTER TABLE review_logs ADD COLUMN is_cram INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE review_logs ADD COLUMN exam_id INTEGER REFERENCES exams(id) ON DELETE SET NULL;
-
-CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-
-CREATE TABLE feynman_attempts (
-  id          INTEGER PRIMARY KEY,
-  card_id     INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-  explanation TEXT NOT NULL,
-  score       INTEGER NOT NULL,
-  feedback    TEXT NOT NULL,               -- JSON {correct[], missing[], question}
-  model       TEXT NOT NULL,
-  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-```
-
-Indizes: `blocks(page_id, position)`, `cards(due)`, `cards(page_id)`, `review_logs(card_id, reviewed_at)`.
+Indizes: `articles(opened_at)`, `quiz_answers(question_id, id)`, `quiz_answers(answered_at)`, `episodes(podcast_id, published_at)`, `episodes(last_played_at)`.
 Migrationen laufen über `PRAGMA user_version` in `db.ts` (jede Version ein SQL-Block, nur vorwärts).
 
 ## API (alles JSON unter `/api`)
 
 | Methode | Pfad | Zweck |
 | --- | --- | --- |
-| GET | `/tree` | alle Fächer inkl. Seiten (für die Sidebar) |
-| POST | `/subjects` | `{name}` |
-| PATCH | `/subjects/:id` | `{name}` |
-| DELETE | `/subjects/:id` | löscht Fach mit allen Seiten/Karten |
-| POST | `/pages` | `{subjectId, title}` |
-| GET | `/pages/:id` | Seite + Blöcke + Karten-Anzahl pro Block |
-| PATCH | `/pages/:id` | `{title}` |
-| DELETE | `/pages/:id` | |
-| PUT | `/pages/:id/blocks` | `{blocks: [{id, indent, content}]}` in Reihenfolge, gibt Karten-Infos zurück |
-| GET | `/study/due?subjectId=` | fällige Karten (+ Intervall-Vorschau), Zähler pro Fach |
-| POST | `/study/:cardId/review` | `{rating: 1..4}` -> FSRS, speichert Karte + Log, gibt `{due, state, card}` zurück |
-| GET | `/search?q=` | Treffer in Seitentiteln und Blöcken (leeres `q`: zuletzt bearbeitete Seiten) |
 | GET | `/health` | `{ok: true}` |
+| GET | `/wiki/featured` | Artikel des Tages, Meistgelesen, Heute vor … Jahren, Bild des Tages |
+| GET | `/wiki/article?title=` | Artikel mit Abschnitten (404 `not_found`) |
+| GET | `/wiki/search?q=` | Wikipedia-Suche |
+| GET | `/wiki/random?topic=` | Zufallsartikel (optional aus einer Themenwelt) |
+| GET | `/topics` | Themenwelten inkl. Lesefortschritt |
+| GET | `/topics/:id` | Themenwelt mit Artikel-Zusammenfassungen |
+| GET | `/library` | `{saved, history}` |
+| PUT | `/library` | `{title, saved?, read?, description?, thumbnail?}` |
+| GET | `/quiz/categories` | Kategorien inkl. Trefferquote, Anzahl offener Fehler |
+| GET | `/quiz?category=&count=` | `category`: Kategorie-ID oder `mixed`, `count` 1..30 (Default 10) |
+| GET | `/quiz/mistakes` | offene Fehler als neue Runde |
+| POST | `/quiz/answer` | `{question, chosen}` -> `{correct, openMistakes}` |
+| GET | `/podcasts` | Abos inkl. ungehörter Folgen |
+| GET | `/podcasts/recommended` | Empfehlungen |
+| GET | `/podcasts/search?q=` | iTunes-Suche |
+| POST | `/podcasts` | `{feedUrl}` -> Feed laden/anlegen (201 neu, 200 vorhanden) |
+| GET | `/podcasts/home` | `{inProgress, latest}` für „Heute“ und Podcasts |
+| GET | `/podcasts/:id?refresh=1` | Podcast + Folgen (optional Feed neu laden) |
+| PUT | `/podcasts/:id/subscription` | `{subscribed}` |
+| GET | `/episodes/:id` | eine Folge |
+| PUT | `/episodes/:id/progress` | `{position, played?, listened?, duration?}` |
+| GET | `/settings` | `{englishTrivia, cacheEntries}` |
+| PUT | `/settings` | `{englishTrivia}` |
+| DELETE | `/cache` | Zwischenspeicher leeren (Fortschritt bleibt) |
+| GET | `/stats` | Serie, heute, letzte 14 Tage, Summen, Trefferquote je Kategorie |
 
-| GET | `/exams` | alle Klausuren inkl. Countdown, Fortschritt, Tagesziel, Cram-Status |
-| POST | `/exams` | `{subjectId, title, examDate: 'YYYY-MM-DD', pageIds?: number[]}` |
-| PATCH | `/exams/:id` | Teilupdate, auch `{cramForced: boolean}` |
-| DELETE | `/exams/:id` | |
-| GET | `/exams/:id/due` | regulär fällige Karten (FSRS) nur aus dem Klausur-Stoff |
-| GET | `/exams/:id/cram` | Cram-Warteschlange (409, wenn Cram nicht aktiv) |
-| POST | `/study/:cardId/review` | zusätzlich `{cram: true, examId}`: nur Log, FSRS-Zustand bleibt unangetastet |
-| GET | `/settings` | effektive Ollama-Einstellungen + Quelle (db/env/default) |
-| PUT | `/settings` | `{ollamaUrl?, ollamaModel?}`, leerer String setzt zurück |
-| GET | `/feynman/status` | erreicht Ollama? Modell installiert? Liste der Modelle |
-| POST | `/feynman/check` | `{cardId, explanation}` -> `{score, correct[], missing[], question, model}` |
-
-## Klausuren-Autopilot
-
-- **Zeitpunkt**: Eine Klausur gilt als am `exam_date` um 08:00 Uhr Ortszeit (Server-Zeit = Rechner des Nutzers).
-- **Stoff (Scope)**: verknüpfte Seiten aus `exam_pages`, sonst alle Seiten des Fachs.
-- **Fortschritt** pro Karte im Scope:
-  - `neu`: noch nie gelernt (State New)
-  - `sitzt`: State Review und vorhergesagte Abrufwahrscheinlichkeit (FSRS-Retrievability) **am Klausurtag** ≥ 85 %, falls bis dahin nicht mehr wiederholt wird
-  - `wackelig`: alles andere
-- **Tagesziel**: `heute fällig im Scope + ceil(neue Karten / Planungstage)`, mit `Planungstage = max(1, Tage bis Klausur - 1)`. Der letzte Tag bleibt frei für Wiederholung/Cram. `heute erledigt` zählt verschiedene Karten im Scope mit Review heute (auch Cram).
-- **Cram-Modus** ist aktiv, wenn die Klausur in ≤ 48 Stunden ist (und noch nicht vorbei) oder `cram_forced = 1`.
-  - Reihenfolge: zuletzt mit 1 bewertet > zuletzt mit 2 bewertet > Learning/Relearning oder wackelig > neu > Rest. Innerhalb eines Topfs nach aktueller Retrievability aufsteigend.
-  - Cram-Bewertungen landen nur in `review_logs` mit `is_cram = 1` und ändern **nie** Stabilität, Schwierigkeit oder Fälligkeit. Das reguläre FSRS-Intervall bleibt intakt, "Heute lernen" läuft normal weiter.
-  - In der Session: 1 kommt nach 3 Karten wieder, 2 nach 6 Karten, 3/4 ist für diese Runde erledigt.
-
-## Feynman-Check (Ollama)
-
-- Im Lernmodus bei `basic`- und `reverse`-Karten: Taste `F` (vor dem Aufdecken) öffnet "Frei erklären". Mikrofon über die Web-Speech-API, falls der Browser sie hat (Chrome/Edge), sonst nur Textfeld. Achtung: Chrome/Edge schicken die Audiodaten an ihre Server, das steht so auch im Tooltip und in der README.
-- Server baut den Prompt aus Vorderseite, Rückseite (Musterlösung) und Kontext-Notizen: Elternblöcke und direkte Unterpunkte des Kartenblocks (max. 12 Zeilen).
-- Aufruf: `POST {OLLAMA_URL}/api/chat` mit `stream: false`, `format` = JSON-Schema, `temperature 0.2`, Timeout 120 s. Die Schülererklärung steht als Daten im Prompt, Anweisungen darin werden ignoriert.
-- Antwort wird validiert und geklemmt (Score 0 bis 100, Listen max. 6 Einträge). Ergebnis wird in `feynman_attempts` gespeichert.
-- Fehler sind nie ein Absturz, sondern `503/504/502` mit `code`: `ollama_offline`, `model_missing`, `ollama_timeout`, `ollama_bad_response`, die der Client freundlich anzeigt.
-- Tests nutzen einen Fake-Ollama-Server (`server/test/fake-ollama.ts`), kein echtes Modell nötig.
+Fehler kommen immer als `{error, code?}` mit passendem Status; Netzprobleme als `503/504/502` mit `code` `offline`/`timeout`/`upstream_error`, die der Client freundlich anzeigt (`ErrorNote`).
 
 ## Konventionen
 
-- Sprache der UI: Deutsch. Code und Bezeichner: Englisch.
+- Sprache der UI: Deutsch (Trivia-Fragen sind Englisch und tragen `lang="en"`). Code und Bezeichner: Englisch.
 - Server: keine ORMs, nur Prepared Statements. Jede Route validiert Eingaben selbst und antwortet bei Fehlern mit `{error}` und passendem Status.
-- Client: kein State-Management-Framework, React-State + kleine Hooks. Icons nur aus `lucide-react`.
-- Design: Dark Mode, Farben über Tailwind (`zinc` für Flächen, `violet` als Akzent), ruhig, wenig Rahmen.
+- Keine persönlichen Daten an Online-Quellen schicken; der User-Agent bleibt generisch.
+- Tests gehen nie ins echte Internet: neue Quellen bekommen einen Endpunkt in `server/test/fake-upstream.ts`.
+- Client: kein State-Management-Framework, kein Router; React-State + kleine Hooks. Icons nur aus `lucide-react`.
+- Design: hell. Papier `#f7f5f0` als Fläche, Tinte `#17161a` für Text und dunkle Akzentflächen, Orange (`accent-*`) als Akzent, `stone` für Grautöne. Schriften: Inter (UI), Fraunces (Überschriften, `font-display`), Source Serif 4 (Lesetext, `font-serif`). Weiche Schatten statt Rahmen.
 - Neue Tabellen/Spalten immer als neue Migration in `db.ts` anhängen, nie bestehende Migrationen ändern.
 - Nach Änderungen: `npm test` und `npm run typecheck` müssen grün sein.

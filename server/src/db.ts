@@ -5,107 +5,83 @@ export type DB = Database.Database;
 /**
  * Forward-only migrations, tracked via PRAGMA user_version.
  * Never edit an existing entry, always append a new one.
+ * (Kopfsache starts with its own database file, so v1 is a fresh schema, not LocalNote's.)
  */
 const migrations: string[] = [
-  // v1: MVP
+  // v1: Kopfsache
   `
-  CREATE TABLE subjects (
-    id         INTEGER PRIMARY KEY,
-    name       TEXT NOT NULL,
-    position   INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE pages (
-    id         INTEGER PRIMARY KEY,
-    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-    title      TEXT NOT NULL,
-    position   INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE TABLE blocks (
-    id       TEXT PRIMARY KEY,
-    page_id  INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-    position INTEGER NOT NULL,
-    indent   INTEGER NOT NULL DEFAULT 0,
-    content  TEXT NOT NULL DEFAULT ''
-  );
-  CREATE INDEX idx_blocks_page ON blocks(page_id, position);
-
-  CREATE TABLE cards (
-    id             INTEGER PRIMARY KEY,
-    block_id       TEXT NOT NULL REFERENCES blocks(id) ON DELETE CASCADE,
-    page_id        INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-    slot           TEXT NOT NULL,
-    kind           TEXT NOT NULL,
-    front          TEXT NOT NULL,
-    back           TEXT NOT NULL,
-    due            TEXT NOT NULL,
-    stability      REAL NOT NULL DEFAULT 0,
-    difficulty     REAL NOT NULL DEFAULT 0,
-    elapsed_days   INTEGER NOT NULL DEFAULT 0,
-    scheduled_days INTEGER NOT NULL DEFAULT 0,
-    learning_steps INTEGER NOT NULL DEFAULT 0,
-    reps           INTEGER NOT NULL DEFAULT 0,
-    lapses         INTEGER NOT NULL DEFAULT 0,
-    state          INTEGER NOT NULL DEFAULT 0,
-    last_review    TEXT,
-    created_at     TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (block_id, slot)
-  );
-  CREATE INDEX idx_cards_due ON cards(due);
-  CREATE INDEX idx_cards_page ON cards(page_id);
-
-  CREATE TABLE review_logs (
-    id             INTEGER PRIMARY KEY,
-    card_id        INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-    rating         INTEGER NOT NULL,
-    state          INTEGER NOT NULL,
-    due            TEXT NOT NULL,
-    stability      REAL NOT NULL,
-    difficulty     REAL NOT NULL,
-    scheduled_days INTEGER NOT NULL,
-    reviewed_at    TEXT NOT NULL
-  );
-  CREATE INDEX idx_review_logs_card ON review_logs(card_id, reviewed_at);
-  `,
-  // v2: Klausuren-Autopilot, Cram-Modus, Feynman-Check
-  `
-  CREATE TABLE exams (
-    id          INTEGER PRIMARY KEY,
-    subject_id  INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-    title       TEXT NOT NULL,
-    exam_date   TEXT NOT NULL,
-    cram_forced INTEGER NOT NULL DEFAULT 0,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE INDEX idx_exams_date ON exams(exam_date);
-
-  CREATE TABLE exam_pages (
-    exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
-    PRIMARY KEY (exam_id, page_id)
-  );
-
-  ALTER TABLE review_logs ADD COLUMN is_cram INTEGER NOT NULL DEFAULT 0;
-  ALTER TABLE review_logs ADD COLUMN exam_id INTEGER REFERENCES exams(id) ON DELETE SET NULL;
-  CREATE INDEX idx_review_logs_time ON review_logs(reviewed_at);
-
   CREATE TABLE settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
 
-  CREATE TABLE feynman_attempts (
+  -- Responses from Wikipedia, Wikidata, iTunes, Open Trivia DB. Old entries are kept as offline fallback.
+  CREATE TABLE http_cache (
+    key        TEXT PRIMARY KEY,
+    body       TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+  );
+
+  -- Articles the user opened, saved or finished reading.
+  CREATE TABLE articles (
+    title       TEXT PRIMARY KEY,
+    description TEXT,
+    thumbnail   TEXT,
+    saved       INTEGER NOT NULL DEFAULT 0,
+    read_at     TEXT,
+    opened_at   TEXT NOT NULL
+  );
+  CREATE INDEX idx_articles_opened ON articles(opened_at);
+
+  CREATE TABLE quiz_answers (
     id          INTEGER PRIMARY KEY,
-    card_id     INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-    explanation TEXT NOT NULL,
-    score       INTEGER NOT NULL,
-    feedback    TEXT NOT NULL,
-    model       TEXT NOT NULL,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    question_id TEXT NOT NULL,
+    category    TEXT NOT NULL,
+    question    TEXT NOT NULL,             -- full question as JSON, for "Fehler wiederholen"
+    chosen      INTEGER NOT NULL,
+    correct     INTEGER NOT NULL,
+    answered_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_quiz_answers_q ON quiz_answers(question_id, id);
+  CREATE INDEX idx_quiz_answers_time ON quiz_answers(answered_at);
+
+  CREATE TABLE podcasts (
+    id           INTEGER PRIMARY KEY,
+    feed_url     TEXT NOT NULL UNIQUE,
+    title        TEXT NOT NULL,
+    author       TEXT,
+    description  TEXT,
+    image        TEXT,
+    link         TEXT,
+    subscribed   INTEGER NOT NULL DEFAULT 0,
+    subscribed_at TEXT,
+    refreshed_at TEXT
+  );
+
+  CREATE TABLE episodes (
+    id             INTEGER PRIMARY KEY,
+    podcast_id     INTEGER NOT NULL REFERENCES podcasts(id) ON DELETE CASCADE,
+    guid           TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    description    TEXT,
+    audio_url      TEXT NOT NULL,
+    image          TEXT,
+    published_at   TEXT,
+    duration       INTEGER,                -- seconds, from the feed
+    position       REAL NOT NULL DEFAULT 0,
+    played         INTEGER NOT NULL DEFAULT 0,
+    last_played_at TEXT,
+    UNIQUE (podcast_id, guid)
+  );
+  CREATE INDEX idx_episodes_podcast ON episodes(podcast_id, published_at);
+  CREATE INDEX idx_episodes_played ON episodes(last_played_at);
+
+  -- One row per local day and kind, for streak and statistics.
+  CREATE TABLE activity (
+    day    TEXT NOT NULL,                  -- 'YYYY-MM-DD', local time
+    kind   TEXT NOT NULL,                  -- quiz | read | listen
+    amount REAL NOT NULL DEFAULT 0,        -- answers | articles | seconds
+    PRIMARY KEY (day, kind)
   );
   `,
 ];
@@ -124,10 +100,23 @@ export function openDb(file: string): DB {
   const db = new Database(file);
   if (file !== ':memory:') db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
-  // SQLite's LOWER()/LIKE only fold ASCII; this handles Ä/Ö/Ü etc. for search.
+  // SQLite's LOWER()/LIKE only fold ASCII; this handles Ä/Ö/Ü etc.
   db.function('ulower', { deterministic: true }, (v: unknown) =>
     typeof v === 'string' ? v.toLocaleLowerCase('de') : v,
   );
   migrate(db);
   return db;
+}
+
+export function getSetting(db: DB, key: string): string | undefined {
+  return (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value;
+}
+
+export function setSetting(db: DB, key: string, value: string | null) {
+  if (value === null) db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+  else
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+      key,
+      value,
+    );
 }

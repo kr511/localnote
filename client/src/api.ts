@@ -1,17 +1,19 @@
 import type {
-  Block,
-  CramExam,
-  DueCount,
-  ExamInput,
-  ExamSummary,
-  FeynmanFeedback,
-  OllamaStatus,
-  PageDetail,
-  PageSummary,
-  SearchResult,
+  Article,
+  ArticleSummary,
+  Episode,
+  Featured,
+  LibraryItem,
+  PodcastDetail,
+  PodcastHit,
+  Podcast,
+  Question,
+  QuizCategory,
   Settings,
-  StudyCard,
-  Subject,
+  Stats,
+  TopicDetail,
+  TopicSummary,
+  CategoryId,
 } from './types';
 
 export class ApiError extends Error {
@@ -30,7 +32,7 @@ async function req<T>(method: string, url: string, body?: unknown, init?: Reques
       ...init,
     });
   } catch {
-    throw new ApiError(0, 'Server nicht erreichbar. Läuft "npm run dev"?');
+    throw new ApiError(0, 'Die App-Oberfläche erreicht ihren Server nicht. Starte Kopfsache neu.');
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
@@ -38,45 +40,43 @@ async function req<T>(method: string, url: string, body?: unknown, init?: Reques
   return data as T;
 }
 
+const q = (params: Record<string, string | number | undefined>) => {
+  const s = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined) s.set(k, String(v));
+  const str = s.toString();
+  return str ? `?${str}` : '';
+};
+
 export const api = {
-  tree: () => req<Subject[]>('GET', '/tree'),
-  createSubject: (name: string) => req<Subject>('POST', '/subjects', { name }),
-  renameSubject: (id: number, name: string) => req('PATCH', `/subjects/${id}`, { name }),
-  deleteSubject: (id: number) => req('DELETE', `/subjects/${id}`),
+  featured: () => req<Featured>('GET', '/wiki/featured'),
+  article: (title: string) => req<Article>('GET', `/wiki/article${q({ title })}`),
+  searchWiki: (query: string) => req<ArticleSummary[]>('GET', `/wiki/search${q({ q: query })}`),
+  randomArticle: (topic?: string) => req<{ title: string }>('GET', `/wiki/random${q({ topic })}`),
+  topics: () => req<TopicSummary[]>('GET', '/topics'),
+  topic: (id: string) => req<TopicDetail>('GET', `/topics/${id}`),
+  library: () => req<{ saved: LibraryItem[]; history: LibraryItem[] }>('GET', '/library'),
+  updateLibrary: (title: string, patch: { saved?: boolean; read?: boolean; description?: string; thumbnail?: string }) =>
+    req<LibraryItem>('PUT', '/library', { title, ...patch }),
 
-  createPage: (subjectId: number, title: string) => req<PageSummary>('POST', '/pages', { subjectId, title }),
-  getPage: (id: number) => req<PageDetail>('GET', `/pages/${id}`),
-  renamePage: (id: number, title: string) => req('PATCH', `/pages/${id}`, { title }),
-  deletePage: (id: number) => req('DELETE', `/pages/${id}`),
-  saveBlocks: (id: number, blocks: Block[], keepalive = false) =>
-    req<{ cards: Record<string, { kind: string; count: number }> }>('PUT', `/pages/${id}/blocks`, { blocks }, { keepalive }),
+  quizCategories: () =>
+    req<{ categories: QuizCategory[]; mistakes: number; englishTriviaInMix: boolean }>('GET', '/quiz/categories'),
+  quiz: (category: CategoryId | 'mixed', count = 10) => req<{ questions: Question[] }>('GET', `/quiz${q({ category, count })}`),
+  mistakes: () => req<{ questions: Question[] }>('GET', '/quiz/mistakes'),
+  answer: (question: Question, chosen: number) =>
+    req<{ correct: boolean; openMistakes: number }>('POST', '/quiz/answer', { question, chosen }),
 
-  due: (subjectId?: number) =>
-    req<{ cards: StudyCard[]; counts: DueCount[]; cramExams: CramExam[] }>(
-      'GET',
-      `/study/due${subjectId ? `?subjectId=${subjectId}` : ''}`,
-    ),
-  review: (cardId: number, rating: number, cram?: { examId: number }) =>
-    req<{ id: number; due: string; state: number; card: StudyCard; cram?: boolean }>(
-      'POST',
-      `/study/${cardId}/review`,
-      cram ? { rating, cram: true, examId: cram.examId } : { rating },
-    ),
+  podcasts: () => req<(Podcast & { latestEpisodeAt: string | null; unplayed: number })[]>('GET', '/podcasts'),
+  recommendedPodcasts: () => req<PodcastHit[]>('GET', '/podcasts/recommended'),
+  searchPodcasts: (query: string) => req<PodcastHit[]>('GET', `/podcasts/search${q({ q: query })}`),
+  openPodcast: (feedUrl: string) => req<PodcastDetail>('POST', '/podcasts', { feedUrl }),
+  podcast: (id: number, refresh = false) => req<PodcastDetail>('GET', `/podcasts/${id}${refresh ? '?refresh=1' : ''}`),
+  subscribe: (id: number, subscribed: boolean) => req<PodcastDetail>('PUT', `/podcasts/${id}/subscription`, { subscribed }),
+  listeningHome: () => req<{ inProgress: Episode[]; latest: Episode[] }>('GET', '/podcasts/home'),
+  progress: (id: number, body: { position: number; duration?: number; listened?: number; played?: boolean }, keepalive = false) =>
+    req<Episode>('PUT', `/episodes/${id}/progress`, body, { keepalive }),
 
-  exams: () => req<ExamSummary[]>('GET', '/exams'),
-  createExam: (input: ExamInput) => req<ExamSummary>('POST', '/exams', input),
-  updateExam: (id: number, patch: Partial<ExamInput> & { cramForced?: boolean }) =>
-    req<ExamSummary>('PATCH', `/exams/${id}`, patch),
-  deleteExam: (id: number) => req('DELETE', `/exams/${id}`),
-  examDue: (id: number) => req<{ exam: ExamSummary; cards: StudyCard[] }>('GET', `/exams/${id}/due`),
-  examCram: (id: number) =>
-    req<{ exam: ExamSummary; cards: (StudyCard & { cramPriority: number })[] }>('GET', `/exams/${id}/cram`),
-
+  stats: () => req<Stats>('GET', '/stats'),
   settings: () => req<Settings>('GET', '/settings'),
-  saveSettings: (s: { ollamaUrl?: string; ollamaModel?: string }) => req<Settings>('PUT', '/settings', s),
-  feynmanStatus: () => req<OllamaStatus>('GET', '/feynman/status'),
-  feynmanCheck: (cardId: number, explanation: string) =>
-    req<FeynmanFeedback>('POST', '/feynman/check', { cardId, explanation }),
-
-  search: (q: string) => req<SearchResult>('GET', `/search?q=${encodeURIComponent(q)}`),
+  saveSettings: (s: { englishTrivia?: boolean }) => req<Settings>('PUT', '/settings', s),
+  clearCache: () => req<Settings>('DELETE', '/cache'),
 };

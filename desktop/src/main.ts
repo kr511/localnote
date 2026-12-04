@@ -11,8 +11,8 @@ let win: BrowserWindow | null = null;
 let stop: (() => void) | null = null;
 
 async function createWindow() {
-  // %APPDATA%\LocalNote\localnote.db on Windows; survives updates and reinstalls.
-  const dbFile = process.env.LOCALNOTE_DB ?? path.join(app.getPath('userData'), 'localnote.db');
+  // %APPDATA%\Kopfsache\kopfsache.db on Windows; survives updates and reinstalls.
+  const dbFile = process.env.KOPFSACHE_DB ?? path.join(app.getPath('userData'), 'kopfsache.db');
   const server = await startServer({ dbFile, port: 0, clientDir: path.join(__dirname, 'client') });
   stop = server.close;
   const origin = `http://127.0.0.1:${server.port}`;
@@ -22,8 +22,8 @@ async function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 600,
-    title: 'LocalNote',
-    backgroundColor: '#09090b',
+    title: 'Kopfsache',
+    backgroundColor: '#f7f5f0',
     autoHideMenuBar: true,
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
@@ -45,7 +45,7 @@ async function createWindow() {
   win.once('ready-to-show', () => win?.show());
   win.on('closed', () => (win = null));
   await win.loadURL(origin);
-  console.log(`LocalNote läuft auf ${origin} (DB: ${dbFile})`);
+  console.log(`Kopfsache läuft auf ${origin} (DB: ${dbFile})`);
 }
 
 app.on('second-instance', () => {
@@ -57,7 +57,7 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() =>
   createWindow().catch((err) => {
-    dialog.showErrorBox('LocalNote konnte nicht starten', String(err?.stack ?? err));
+    dialog.showErrorBox('Kopfsache konnte nicht starten', String(err?.stack ?? err));
     app.quit();
   }),
 );

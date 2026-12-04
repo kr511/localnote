@@ -1,279 +1,81 @@
-import { useState } from 'react';
-import {
-  BookOpen,
-  CalendarClock,
-  Flame,
-  Settings,
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  FolderClosed,
-  GraduationCap,
-  Pencil,
-  Plus,
-  Search,
-  Trash2,
-} from 'lucide-react';
-import { api } from '../api';
-import type { ExamSummary, Subject, View } from '../types';
-import InlineInput from './InlineInput';
+import { BookOpenText, Brain, ChartColumn, Flame, Headphones, House, Settings, type LucideIcon } from 'lucide-react';
+import type { View } from '../types';
 
-interface Props {
-  tree: Subject[];
-  view: View;
-  dueTotal: number;
-  exams: ExamSummary[];
-  onNavigate: (v: View) => void;
-  onChanged: () => Promise<void> | void;
-  onSearch: () => void;
-  onError: (msg: string) => void;
-}
+const SECTIONS: { type: View['type']; label: string; icon: LucideIcon; children?: View['type'][] }[] = [
+  { type: 'home', label: 'Heute', icon: House },
+  { type: 'read', label: 'Lesen', icon: BookOpenText, children: ['topic', 'article'] },
+  { type: 'quiz', label: 'Quiz', icon: Brain, children: ['quiz-run'] },
+  { type: 'podcasts', label: 'Podcasts', icon: Headphones, children: ['podcast'] },
+  { type: 'stats', label: 'Fortschritt', icon: ChartColumn },
+];
 
-type Editing = { kind: 'subject' | 'page'; id: number } | { kind: 'new-subject' } | { kind: 'new-page'; subjectId: number };
-
-export default function Sidebar({ tree, view, dueTotal, exams, onNavigate, onChanged, onSearch, onError }: Props) {
-  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
-  const [editing, setEditing] = useState<Editing | null>(null);
-
-  const run = async (fn: () => Promise<unknown>) => {
-    try {
-      await fn();
-      await onChanged();
-    } catch (e) {
-      onError((e as Error).message);
-    }
-  };
-
-  const toggle = (id: number) =>
-    setCollapsed((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
-
-  const nextExam = exams.find((e) => !e.isPast);
-
-  const navItem = (active: boolean) =>
-    `group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors ${
-      active ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200'
-    }`;
-
+export function Logo() {
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-900/40">
-      <button
-        className="flex items-center gap-2 px-4 pb-3 pt-4 text-left"
-        onClick={() => onNavigate({ type: 'home' })}
-      >
-        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-violet-600 text-white">
-          <BookOpen size={14} />
-        </div>
-        <span className="font-semibold tracking-tight text-zinc-100">LocalNote</span>
-      </button>
-
-      <div className="space-y-0.5 px-2">
-        <button className={navItem(false)} onClick={onSearch}>
-          <Search size={15} />
-          <span className="flex-1">Suchen</span>
-          <kbd>Strg K</kbd>
-        </button>
-        <button className={navItem(view.type === 'study')} onClick={() => onNavigate({ type: 'study' })}>
-          <GraduationCap size={15} />
-          <span className="flex-1">Heute lernen</span>
-          {dueTotal > 0 && (
-            <span className="rounded-full bg-violet-500/20 px-1.5 text-xs font-medium text-violet-300">{dueTotal}</span>
-          )}
-        </button>
-        <button className={navItem(view.type === 'exams')} onClick={() => onNavigate({ type: 'exams' })}>
-          <CalendarClock size={15} />
-          <span className="flex-1">Klausuren</span>
-          {nextExam && (
-            <span
-              title={`${nextExam.title}: ${nextExam.examDate}`}
-              className={`inline-flex items-center gap-0.5 text-xs ${nextExam.cramActive ? 'text-orange-300' : 'text-zinc-500'}`}
-            >
-              {nextExam.cramActive && <Flame size={11} />}
-              {nextExam.daysLeft <= 0 ? 'heute' : `${nextExam.daysLeft} T`}
-            </span>
-          )}
-        </button>
+    <div className="flex items-center gap-2.5">
+      <div className="relative flex h-8 w-8 items-center justify-center rounded-[10px] bg-ink">
+        <div className="h-3.5 w-3.5 rounded-full bg-accent-500" />
       </div>
-
-      <div className="mt-5 flex items-center justify-between px-4 pb-1">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Fächer</span>
-        <button
-          title="Neues Fach"
-          className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
-          onClick={() => setEditing({ kind: 'new-subject' })}
-        >
-          <Plus size={15} />
-        </button>
-      </div>
-
-      <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
-        {tree.map((s) => {
-          const open = !collapsed.has(s.id);
-          const isEditing = editing?.kind === 'subject' && editing.id === s.id;
-          return (
-            <div key={s.id}>
-              <div className={navItem(false)}>
-                {isEditing ? (
-                  <div className="flex flex-1 items-center gap-1.5">
-                    <ChevronDown size={14} />
-                    <FolderClosed size={14} className="text-zinc-500" />
-                    <InlineInput
-                      initial={s.name}
-                      onSubmit={(name) => run(() => api.renameSubject(s.id, name)).then(() => setEditing(null))}
-                      onCancel={() => setEditing(null)}
-                    />
-                  </div>
-                ) : (
-                  <button className="flex flex-1 items-center gap-1.5 truncate" onClick={() => toggle(s.id)}>
-                    {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                    <FolderClosed size={14} className="text-zinc-500" />
-                    <span className="truncate">{s.name}</span>
-                  </button>
-                )}
-                <div className="hidden items-center gap-0.5 group-hover:flex">
-                  <IconBtn title="Neue Seite" onClick={() => setEditing({ kind: 'new-page', subjectId: s.id })}>
-                    <Plus size={13} />
-                  </IconBtn>
-                  <IconBtn title="Umbenennen" onClick={() => setEditing({ kind: 'subject', id: s.id })}>
-                    <Pencil size={13} />
-                  </IconBtn>
-                  <IconBtn
-                    title="Löschen"
-                    onClick={() => {
-                      if (confirm(`Fach "${s.name}" mit allen ${s.pages.length} Seiten und Karten löschen?`))
-                        run(() => api.deleteSubject(s.id));
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </IconBtn>
-                </div>
-              </div>
-
-              {open && (
-                <div className="ml-4 border-l border-zinc-800 pl-1.5">
-                  {s.pages.map((p) => {
-                    const active = view.type === 'page' && view.id === p.id;
-                    const editingPage = editing?.kind === 'page' && editing.id === p.id;
-                    return (
-                      <div key={p.id} className={navItem(active)}>
-                        {editingPage ? (
-                          <div className="flex flex-1 items-center gap-1.5">
-                            <FileText size={13} className="shrink-0 text-zinc-500" />
-                            <InlineInput
-                              initial={p.title}
-                              onSubmit={(t) => run(() => api.renamePage(p.id, t)).then(() => setEditing(null))}
-                              onCancel={() => setEditing(null)}
-                            />
-                          </div>
-                        ) : (
-                          <button
-                            className="flex flex-1 items-center gap-1.5 truncate"
-                            onClick={() => onNavigate({ type: 'page', id: p.id })}
-                          >
-                            <FileText size={13} className="shrink-0 text-zinc-500" />
-                            <span className="truncate">{p.title}</span>
-                          </button>
-                        )}
-                        {p.cardCount > 0 && (
-                          <span className="text-[11px] text-zinc-600 group-hover:hidden">{p.cardCount}</span>
-                        )}
-                        <div className="hidden items-center gap-0.5 group-hover:flex">
-                          <IconBtn title="Umbenennen" onClick={() => setEditing({ kind: 'page', id: p.id })}>
-                            <Pencil size={13} />
-                          </IconBtn>
-                          <IconBtn
-                            title="Löschen"
-                            onClick={() => {
-                              if (confirm(`Seite "${p.title}" und ihre Karten löschen?`)) run(() => api.deletePage(p.id));
-                            }}
-                          >
-                            <Trash2 size={13} />
-                          </IconBtn>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {editing?.kind === 'new-page' && editing.subjectId === s.id && (
-                    <div className="flex items-center gap-1.5 px-2 py-1.5 text-sm">
-                      <FileText size={13} className="text-zinc-500" />
-                      <InlineInput
-                        initial=""
-                        placeholder="Seitentitel"
-                        onSubmit={async (title) => {
-                          try {
-                            const p = await api.createPage(s.id, title);
-                            setEditing(null);
-                            await onChanged();
-                            onNavigate({ type: 'page', id: p.id });
-                          } catch (e) {
-                            onError((e as Error).message);
-                          }
-                        }}
-                        onCancel={() => setEditing(null)}
-                      />
-                    </div>
-                  )}
-                  {s.pages.length === 0 && editing?.kind !== 'new-page' && (
-                    <button
-                      className="px-2 py-1 text-xs text-zinc-600 hover:text-zinc-400"
-                      onClick={() => setEditing({ kind: 'new-page', subjectId: s.id })}
-                    >
-                      + Seite anlegen
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {editing?.kind === 'new-subject' && (
-          <div className="flex items-center gap-1.5 px-2 py-1.5 text-sm">
-            <FolderClosed size={14} className="text-zinc-500" />
-            <InlineInput
-              initial=""
-              placeholder="Fachname, z. B. Biologie"
-              onSubmit={(name) => run(() => api.createSubject(name)).then(() => setEditing(null))}
-              onCancel={() => setEditing(null)}
-            />
-          </div>
-        )}
-        {tree.length === 0 && editing?.kind !== 'new-subject' && (
-          <button
-            className="w-full rounded-md border border-dashed border-zinc-800 px-3 py-3 text-sm text-zinc-500 hover:border-zinc-700 hover:text-zinc-300"
-            onClick={() => setEditing({ kind: 'new-subject' })}
-          >
-            + Erstes Fach anlegen
-          </button>
-        )}
-      </nav>
-
-      <div className="border-t border-zinc-800/80 p-2">
-        <button className={navItem(view.type === 'settings')} onClick={() => onNavigate({ type: 'settings' })}>
-          <Settings size={15} />
-          <span className="flex-1">Einstellungen</span>
-        </button>
-      </div>
-    </aside>
+      <span className="font-display text-[22px] font-semibold tracking-tight text-ink">Kopfsache</span>
+    </div>
   );
 }
 
-function IconBtn({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+export default function Sidebar({
+  view,
+  streak,
+  doneToday,
+  onNavigate,
+}: {
+  view: View;
+  streak: number;
+  doneToday: boolean;
+  onNavigate: (v: View) => void;
+}) {
+  const item = (active: boolean) =>
+    `group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] font-medium transition ${
+      active ? 'bg-white text-ink shadow-card ring-1 ring-stone-900/[0.06]' : 'text-stone-500 hover:bg-stone-900/[0.04] hover:text-ink'
+    }`;
+
   return (
-    <span
-      role="button"
-      title={title}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-      className="cursor-pointer rounded p-1 text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100"
-    >
-      {children}
-    </span>
+    <aside className="flex w-60 shrink-0 flex-col border-r border-stone-900/[0.06] px-4 pb-4 pt-6">
+      <button className="mb-8 px-2 text-left" onClick={() => onNavigate({ type: 'home' })}>
+        <Logo />
+      </button>
+
+      <nav className="space-y-1">
+        {SECTIONS.map(({ type, label, icon: Icon, children }) => {
+          const active = view.type === type || !!children?.includes(view.type);
+          return (
+            <button key={type} className={item(active)} onClick={() => onNavigate({ type } as View)}>
+              <Icon size={18} strokeWidth={active ? 2.25 : 2} className={active ? 'text-accent-600' : ''} />
+              {label}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="mt-auto space-y-3">
+        <div className="rounded-2xl bg-white p-4 shadow-card ring-1 ring-stone-900/[0.06]">
+          <div className="flex items-center gap-2">
+            <div className={`rounded-full p-1.5 ${streak ? 'bg-accent-100 text-accent-600' : 'bg-stone-100 text-stone-400'}`}>
+              <Flame size={16} strokeWidth={2.25} />
+            </div>
+            <div className="font-display text-2xl font-semibold leading-none text-ink">{streak}</div>
+            <div className="text-[13px] leading-tight text-stone-500">{streak === 1 ? 'Tag am Stück' : 'Tage am Stück'}</div>
+          </div>
+          <p className="mt-2 text-[12px] leading-snug text-stone-500">
+            {doneToday
+              ? 'Heute schon was gelernt. Morgen geht’s weiter.'
+              : streak
+                ? 'Mach heute was, damit die Serie hält.'
+                : 'Eine Quizfrage, ein Artikel oder eine Folge startet deine Serie.'}
+          </p>
+        </div>
+        <button className={item(view.type === 'settings')} onClick={() => onNavigate({ type: 'settings' })}>
+          <Settings size={18} />
+          Einstellungen
+        </button>
+      </div>
+    </aside>
   );
 }

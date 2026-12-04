@@ -1,8 +1,8 @@
 {
-  "name": "localnote-desktop",
-  "productName": "LocalNote",
-  "version": "0.2.0",
-  "description": "LocalNote als Desktop-App: Notizen, automatische Karteikarten, FSRS, alles lokal.",
+  "name": "kopfsache-desktop",
+  "productName": "Kopfsache",
+  "version": "0.3.0",
+  "description": "Kopfsache als Desktop-App: Allgemeinwissen mit Quiz, Wikipedia-Artikeln und Podcasts.",
   "author": "Eli",
   "private": true,
   "main": "dist/main.cjs",
@@ -18,8 +18,8 @@
     "better-sqlite3": "^13.2.0"
   },
   "build": {
-    "appId": "app.localnote.desktop",
-    "productName": "LocalNote",
+    "appId": "app.kopfsache.desktop",
+    "productName": "Kopfsache",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -50,13 +50,13 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "LocalNote",
+      "shortcutName": "Kopfsache",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "LocalNote-Setup-${version}.exe"
+      "artifactName": "Kopfsache-Setup-${version}.exe"
     },
     "portable": {
-      "artifactName": "LocalNote-${version}-portable.exe"
+      "artifactName": "Kopfsache-${version}-portable.exe"
     },
     "linux": {
       "target": [

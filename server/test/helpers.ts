@@ -1,15 +1,10 @@
 import request from 'supertest';
-import { randomUUID } from 'node:crypto';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
+import type { FakeUpstream } from './fake-upstream.js';
 
-export function setup() {
+export function setup(up: FakeUpstream) {
   const db = openDb(':memory:');
-  const app = createApp(db);
-  const api = request(app);
-  return { db, app, api };
-}
-
-export function block(content: string, indent = 0) {
-  return { id: randomUUID(), indent, content };
+  const app = createApp(db, up.sources);
+  return { db, app, api: request(app) };
 }

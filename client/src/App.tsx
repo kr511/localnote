@@ -1,111 +1,99 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import type { ExamSummary, Subject, View } from './types';
+import type { View } from './types';
+import { PlayerProvider } from './lib/player';
+import { ToastProvider } from './components/ui';
 import Sidebar from './components/Sidebar';
-import Editor from './components/Editor';
-import StudyView from './components/StudyView';
-import SearchPalette from './components/SearchPalette';
+import PlayerBar from './components/PlayerBar';
 import Home from './components/Home';
-import ExamsView from './components/ExamsView';
+import ReadView from './components/ReadView';
+import TopicView from './components/TopicView';
+import ArticleView from './components/ArticleView';
+import QuizHub from './components/QuizHub';
+import QuizRun from './components/QuizRun';
+import PodcastsView from './components/PodcastsView';
+import PodcastView from './components/PodcastView';
+import StatsView from './components/StatsView';
 import SettingsView from './components/SettingsView';
 
+export interface Nav {
+  go: (v: View) => void;
+  back: () => void;
+  canGoBack: boolean;
+}
+
+const sameView = (a: View, b: View) => JSON.stringify(a) === JSON.stringify(b);
+
 export default function App() {
-  const [tree, setTree] = useState<Subject[]>([]);
-  const [view, setView] = useState<View>({ type: 'home' });
-  const [dueTotal, setDueTotal] = useState(0);
-  const [exams, setExams] = useState<ExamSummary[]>([]);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [stack, setStack] = useState<View[]>([{ type: 'home' }]);
+  const [streak, setStreak] = useState({ days: 0, doneToday: false });
+  const mainRef = useRef<HTMLElement>(null);
+  const view = stack[stack.length - 1];
 
-  const refresh = useCallback(async () => {
-    try {
-      const [t, due, ex] = await Promise.all([api.tree(), api.due(), api.exams()]);
-      setTree(t);
-      setExams(ex);
-      setDueTotal(due.counts.reduce((n, c) => n + c.due, 0));
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  const refreshStreak = useCallback(() => {
+    api
+      .stats()
+      .then((s) => setStreak({ days: s.streak, doneToday: s.today.quiz + s.today.read + s.today.listenMinutes > 0 }))
+      .catch(() => {});
   }, []);
+  useEffect(refreshStreak, [refreshStreak]);
 
+  const go = useCallback((v: View) => {
+    setStack((s) => {
+      if (sameView(s[s.length - 1], v)) return s;
+      // top-level sections start a fresh history
+      const top = ['home', 'read', 'quiz', 'podcasts', 'stats', 'settings'].includes(v.type);
+      return top ? [v] : [...s, v].slice(-30);
+    });
+  }, []);
+  const back = useCallback(() => setStack((s) => (s.length > 1 ? s.slice(0, -1) : [{ type: 'home' }])), []);
+  const nav: Nav = { go, back, canGoBack: stack.length > 1 };
+
+  // new view: start at the top
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [view]);
 
-  // Global shortcuts
+  // mouse "back" button and Alt+Left
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearchOpen((o) => !o);
-      }
+      if (e.altKey && e.key === 'ArrowLeft') back();
+    };
+    const onMouse = (e: MouseEvent) => {
+      if (e.button === 3) back();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  // If the open page was deleted, fall back to home.
-  useEffect(() => {
-    if (view.type !== 'page') return;
-    const exists = tree.some((s) => s.pages.some((p) => p.id === view.id));
-    if (tree.length && !exists) setView({ type: 'home' });
-  }, [tree, view]);
+    window.addEventListener('mouseup', onMouse);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onMouse);
+    };
+  }, [back]);
 
   return (
-    <div className="flex h-full">
-      <Sidebar
-        tree={tree}
-        view={view}
-        dueTotal={dueTotal}
-        exams={exams}
-        onNavigate={setView}
-        onChanged={refresh}
-        onSearch={() => setSearchOpen(true)}
-        onError={setError}
-      />
-      <main className="relative min-w-0 flex-1 overflow-y-auto">
-        {error && (
-          <div className="sticky top-0 z-10 flex items-center justify-between border-b border-red-900/50 bg-red-950/80 px-6 py-2 text-sm text-red-200 backdrop-blur">
-            <span>{error}</span>
-            <button className="text-red-300 hover:text-white" onClick={() => setError(null)}>
-              Schließen
-            </button>
+    <ToastProvider>
+      <PlayerProvider>
+        <div className="flex h-full">
+          <Sidebar view={view} streak={streak.days} doneToday={streak.doneToday} onNavigate={go} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <main id="main" ref={mainRef} className="relative min-h-0 flex-1 overflow-y-auto">
+              {view.type === 'home' && <Home nav={nav} />}
+              {view.type === 'read' && <ReadView nav={nav} />}
+              {view.type === 'topic' && <TopicView key={view.id} id={view.id} nav={nav} />}
+              {view.type === 'article' && <ArticleView key={view.title} title={view.title} nav={nav} onActivity={refreshStreak} />}
+              {view.type === 'quiz' && <QuizHub nav={nav} />}
+              {view.type === 'quiz-run' && (
+                <QuizRun key={`${view.category}-${stack.length}`} category={view.category} nav={nav} onActivity={refreshStreak} />
+              )}
+              {view.type === 'podcasts' && <PodcastsView nav={nav} />}
+              {view.type === 'podcast' && <PodcastView key={view.id} id={view.id} nav={nav} />}
+              {view.type === 'stats' && <StatsView />}
+              {view.type === 'settings' && <SettingsView />}
+            </main>
+            <PlayerBar nav={nav} onListened={refreshStreak} />
           </div>
-        )}
-        {view.type === 'home' && <Home tree={tree} dueTotal={dueTotal} onNavigate={setView} onChanged={refresh} />}
-        {view.type === 'page' && (
-          <Editor
-            key={view.id}
-            pageId={view.id}
-            focusBlockId={view.focusBlockId}
-            onSaved={refresh}
-            onError={setError}
-          />
-        )}
-        {view.type === 'study' && (
-          <StudyView
-            key={`${view.subjectId ?? 'all'}-${view.examId ?? ''}-${view.cram ? 'cram' : ''}`}
-            subjectId={view.subjectId}
-            examId={view.examId}
-            cram={view.cram}
-            onNavigate={setView}
-            onReviewed={refresh}
-            onError={setError}
-          />
-        )}
-        {view.type === 'exams' && <ExamsView tree={tree} onNavigate={setView} onChanged={refresh} onError={setError} />}
-        {view.type === 'settings' && <SettingsView onError={setError} />}
-      </main>
-      {searchOpen && (
-        <SearchPalette
-          onClose={() => setSearchOpen(false)}
-          onNavigate={(v) => {
-            setView(v);
-            setSearchOpen(false);
-          }}
-        />
-      )}
-    </div>
+        </div>
+      </PlayerProvider>
+    </ToastProvider>
   );
 }
