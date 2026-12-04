@@ -1,5 +1,5 @@
 {
-  "name": "@localnote/server",
+  "name": "@kopfsache/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "express": "^5.3.0",
-    "ts-fsrs": "^5.4.2"
+    "fast-xml-parser": "^5.12.1"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

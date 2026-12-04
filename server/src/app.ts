@@ -1,28 +1,24 @@
 import express from 'express';
 import type { DB } from './db.js';
 import { errorHandler } from './http.js';
-import { subjectsRouter } from './routes/subjects.js';
-import { pagesRouter } from './routes/pages.js';
-import { studyRouter } from './routes/study.js';
-import { searchRouter } from './routes/search.js';
-import { examsRouter } from './routes/exams.js';
-import { feynmanRouter } from './routes/feynman.js';
+import { DEFAULT_SOURCES, type Sources } from './sources.js';
+import { readRouter } from './routes/read.js';
+import { quizRouter } from './routes/quiz.js';
+import { podcastsRouter } from './routes/podcasts.js';
 import { settingsRouter } from './routes/settings.js';
 
-export function createApp(db: DB) {
+export function createApp(db: DB, sources: Partial<Sources> = {}) {
+  const src: Sources = { ...DEFAULT_SOURCES, ...sources };
   const app = express();
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '1mb' }));
 
   const api = express.Router();
   api.get('/health', (_req, res) => {
     res.json({ ok: true });
   });
-  api.use(subjectsRouter(db));
-  api.use(pagesRouter(db));
-  api.use(studyRouter(db));
-  api.use(searchRouter(db));
-  api.use(examsRouter(db));
-  api.use(feynmanRouter(db));
+  api.use(readRouter(db, src));
+  api.use(quizRouter(db, src));
+  api.use(podcastsRouter(db, src));
   api.use(settingsRouter(db));
   api.use((_req, res) => {
     res.status(404).json({ error: 'Unbekannter Endpunkt' });

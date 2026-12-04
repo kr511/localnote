@@ -1,8 +1,8 @@
 {
-  "name": "localnote",
-  "version": "0.1.0",
+  "name": "kopfsache",
+  "version": "0.3.0",
   "private": true,
-  "description": "Lokale RemNote-Alternative: Outliner-Notizen, automatische Karteikarten, FSRS-Lernmodus.",
+  "description": "Kopfsache: Allgemeinwissen mit Quiz, Wikipedia-Artikeln und Wissens-Podcasts. Desktop-App für Windows.",
   "workspaces": [
     "server",
     "client"

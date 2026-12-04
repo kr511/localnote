@@ -1,7 +1,49 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
+  --font-serif: 'Source Serif 4 Variable', ui-serif, Georgia, serif;
+
+  /* warm paper, deep ink, one strong accent */
+  --color-paper: #f7f5f0;
+  --color-ink: #17161a;
+  --color-accent-50: #fff4ee;
+  --color-accent-100: #ffe5d6;
+  --color-accent-200: #ffc8a8;
+  --color-accent-400: #ff8a52;
+  --color-accent-500: #ff6a2b;
+  --color-accent-600: #ea4f0e;
+  --color-accent-700: #c03b08;
+
+  --shadow-card: 0 1px 2px rgb(23 22 26 / 0.04), 0 4px 16px -4px rgb(23 22 26 / 0.06);
+  --shadow-lift: 0 2px 4px rgb(23 22 26 / 0.05), 0 12px 32px -8px rgb(23 22 26 / 0.14);
+
+  --animate-pop: pop 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+  --animate-fade-up: fade-up 0.4s ease-out both;
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.96);
+  }
+  60% {
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 html,
@@ -11,27 +53,55 @@ body,
 }
 
 body {
-  @apply bg-zinc-950 text-zinc-200 antialiased;
-  color-scheme: dark;
+  @apply bg-paper font-sans text-ink antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+  color-scheme: light;
+}
+
+.font-display {
+  font-optical-sizing: auto;
+  letter-spacing: -0.015em;
 }
 
 ::selection {
-  @apply bg-violet-500/30;
+  @apply bg-accent-200/70;
 }
 
-/* thin, calm scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgb(63 63 70) transparent;
+  scrollbar-color: rgb(214 211 209) transparent;
 }
 
 kbd {
-  @apply rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 font-sans text-[11px] text-zinc-400;
+  @apply rounded-md border border-stone-200 bg-white px-1.5 py-0.5 font-sans text-[11px] font-medium text-stone-500 shadow-[0_1px_0_rgb(0_0_0/0.06)];
 }
 
 button:focus {
   outline: none;
 }
-button:focus-visible {
-  @apply outline-2 outline-offset-1 outline-violet-500/70;
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  @apply outline-2 outline-offset-2 outline-accent-500;
+}
+
+/* range input (player) */
+input[type='range'].seek {
+  @apply h-1 w-full cursor-pointer appearance-none rounded-full bg-stone-200;
+  background-image: linear-gradient(var(--color-ink), var(--color-ink));
+  background-repeat: no-repeat;
+  background-size: var(--seek, 0%) 100%;
+}
+input[type='range'].seek::-webkit-slider-thumb {
+  @apply h-3 w-3 appearance-none rounded-full bg-ink opacity-0 transition-opacity;
+}
+input[type='range'].seek:hover::-webkit-slider-thumb {
+  @apply opacity-100;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
